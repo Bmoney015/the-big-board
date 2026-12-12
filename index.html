@@ -5553,6 +5553,7 @@ body.dnl-presentation #prizeVault.dnl-active-view{
           <div id="playoffDataNote" class="playoff-data-note hidden"></div>
         </div>
         <div class="playoff-section"><div class="playoff-section-head"><div><div class="playoff-eyebrow">Title Hopes Alive</div><h3>Championship Bracket</h3></div><button id="playoffFormatInfo">How this format worked</button></div><div id="playoffChampionshipBracket" class="playoff-bracket"></div></div>
+        <div id="playoffHfaMatrix" class="playoff-section hidden"></div>
         <div class="playoff-section muted-section"><div class="playoff-eyebrow">Placement Still Matters</div><h3>Placement, Consolation & Toilet</h3><div id="playoffPlacement" class="playoff-placement-grid"></div></div>
       </div>
       <div id="playoffRecordsPanel" class="hidden"><div class="playoff-record-controls"><div><div class="playoff-eyebrow">Record Scope</div><h3>Playoff Records</h3><p>Career is the default. Select a season to see every owner’s postseason line for that year, including 0-0 for non-qualifiers.</p></div><label>View<select id="playoffRecordsYear"></select></label></div><div class="playoff-record-grid"><div class="playoff-section"><div class="playoff-eyebrow">Prestige Record</div><h3>Championship Playoff Record</h3><p>Only games played while a title remained attainable. Avg Raw Pts excludes HFA; HFA Pts shows bonus points separately.</p><div id="playoffTrueRecords" class="playoff-table-wrap"></div></div><div class="playoff-section muted-section"><div class="playoff-eyebrow">Season Finish Record</div><h3>Placement & Consolation Record</h3><p>Third-place, consolation, placement and Toilet Bowl results. Avg Raw Pts excludes HFA.</p><div id="playoffPlacementRecords" class="playoff-table-wrap"></div></div></div><div class="playoff-all-postseason">
@@ -8681,7 +8682,7 @@ function renderGlossary(){
 
 
 let WEEKLY_HISTORY_DATA=null,weeklyLoadingPromise=null,weeklySelectedYear=null,weeklyScope="SEASON",weeklySelectedOwner=null,weeklyActiveView="OVERVIEW",weeklyH2HOwnerA="Sam",weeklyH2HOwnerB="Zac",weeklyH2HYear="ALL",weeklyH2HScope="COMBINED",weeklyH2HSort={key:"year",direction:"desc"},weeklySelectedFeatId=null,SCHEDULE_LAB_DATA=null,scheduleLabLoadingPromise=null,scheduleLabSelectedYear="CAREER",scheduleLabSort={key:"scheduleDifficultyIndex",direction:"desc"},scheduleRandomIndex=0;
-let PLAYOFF_HISTORY_DATA=null,playoffLoadingPromise=null,playoffSelectedYear=2025,playoffActiveView="BRACKET",playoffRecordsYear="CAREER",playoffRecordSort={true:{key:"w",direction:"desc"},placement:{key:"w",direction:"desc"},all:{key:"w",direction:"desc"}};
+let PLAYOFF_HISTORY_DATA=null,playoffLoadingPromise=null,playoffSelectedYear=2026,playoffActiveView="BRACKET",playoffRecordsYear="CAREER",playoffRecordSort={true:{key:"w",direction:"desc"},placement:{key:"w",direction:"desc"},all:{key:"w",direction:"desc"}};
 let weeklySortStates={alt:{key:"allPlayWins",direction:"desc"},luck:{key:"luckDelta",direction:"desc"},distribution:{key:"weeklyHighs",direction:"desc"}};
 async function ensureWeeklyHistoryLoaded(){if(WEEKLY_HISTORY_DATA)return WEEKLY_HISTORY_DATA;if(weeklyLoadingPromise)return weeklyLoadingPromise;const s=document.getElementById("weeklyLoadState");if(s)s.textContent="Loading weekly history…";weeklyLoadingPromise=fetch("./data/weeklyHistory.json",{cache:"no-store"}).then(r=>{if(!r.ok)throw new Error(`Could not load weeklyHistory.json (${r.status})`);return r.json();}).then(d=>{WEEKLY_HISTORY_DATA=d;weeklySelectedYear=Math.max(...d.years.map(Number));return d;});return weeklyLoadingPromise;}
 function weeklyRowsForScope(includeOwnerFilter=true){
@@ -9940,13 +9941,13 @@ function playoffContestCard(group){
       </div>`).join("")}
   </div>`;
 }
-function playoffByeCard(seed,owner){
+function playoffByeCard(seed,owner,raw=null){
   return `<div class="playoff-game playoff-bye-card">
     <div class="playoff-game-title">First-Round Bye</div>
     <div class="playoff-team winner">
       <div class="playoff-seed">#${seed}</div>
       <div class="playoff-owner">${playoffOwnerLabel(owner)}</div>
-      <div class="playoff-score"><span class="playoff-score-missing">Advances to semifinal</span></div>
+      <div class="playoff-score">${raw===null?'':`<strong>${raw.toFixed(2)}</strong><br>`}<span class="playoff-score-missing">Advances to semifinal</span></div>
     </div>
   </div>`;
 }
@@ -10000,13 +10001,91 @@ function playoffSetView(view){
   if(records)renderPlayoffRecords();
   if(shrine)renderPlayoffShrine();
 }
+
+
+let PO_SETUP=null;
+
+async function poLoad(){
+ if(PO_LOCAL){try{PO_SETUP=JSON.parse(localStorage.getItem(PO_KEY)||'null')}catch{PO_SETUP=null}return;}
+ const {data,error}=await lsGetDb().from('playoff_setup').select('setup').eq('season',2026).maybeSingle();
+ if(error)throw error; PO_SETUP=data?.setup||null;
+}
+function poBracket(setup,rows,score,bonus){
+ const games={},results={},losers={};
+ const game=(name,seeds,w,h=false,two=false)=>{games[name]=seeds;if(!setup||!seeds.every(Number.isInteger))return;const vals=seeds.map(n=>{const v=score(w,n);if(v===null||!Number.isFinite(v))return null;const prev=two?score(16,n):0;if(prev===null)return null;return Math.round((v+prev+(h?bonus(n,seeds.find(x=>x!==n)):0))*100)/100});if(vals.some(v=>v===null))return;const max=Math.max(...vals);if(vals.filter(v=>v===max).length!==1)return;results[name]=seeds[vals.indexOf(max)];if(seeds.length===2)losers[name]=seeds.find(n=>n!==results[name]);};
+ const o=setup?.opp3||6,p=setup?.pod||'B',q=setup?.opp7||10;
+ game('Quarterfinal A',[3,o],15,true);game('Quarterfinal B',[4,5,6].filter(n=>n!==o),15,true);
+ const path=k=>results['Quarterfinal '+k]||`Winner of QF ${k} (${games['Quarterfinal '+k].map(n=>rows[n-1]?.owner||'#'+n).join(' / ')})`;
+ game('Semifinal A',[1,path(p)],16,true);game('Semifinal B',[2,path(p==='A'?'B':'A')],16,true);
+ game('Super Bowl',[results['Semifinal A']||'Winner of SF A',results['Semifinal B']||'Winner of SF B'],17);
+ game('Third place',[losers['Semifinal A']||'Loser of SF A',losers['Semifinal B']||'Loser of SF B'],17);
+ game('Consolation A',[7,q],15,true);game('Consolation B',[8,9,10].filter(n=>n!==q),15,true);
+ game('Consolation',[results['Consolation A']||'Winner of Conso A',results['Consolation B']||'Winner of Conso B'],16,true);
+ const toilet=[losers['Consolation A']||'Loser of Conso A',losers['Consolation B']||'Loser of Conso B'];games['Toilet Bowl · Leg 1']=toilet;
+ game('Toilet Bowl · Leg 2',toilet,17,false,true);
+ game('Consolation Final',[losers['Quarterfinal A']||'Loser of QF A',losers['Quarterfinal B']||'Loser of QF B',results.Consolation||'Winner of Conso'],17);
+ games['Lone Wolf']=[losers.Consolation||'Loser of Conso'];return {games,results,losers};
+}
+function poRenderSetup(rows,through){
+ let el=document.getElementById('poSetup');if(!el){el=document.createElement('div');el.id='poSetup';el.className='playoff-section';document.getElementById('playoffDataNote').after(el);}
+ el.hidden=!PO_LOCAL&&!lsIsCommissioner();if(el.hidden)return;
+ const opts=(ns,v)=>ns.map(n=>`<option value="${n}" ${n===v?'selected':''}>#${n} ${lsEsc(rows[n-1].owner)}</option>`).join('');
+ el.innerHTML=`<style>#poSetup label{color:#dce5ed}</style><h3>Commissioner playoff setup</h3><p>${PO_LOCAL?'Local test only — no playoff setup writes to production.':'Official shared setup'} · ${PO_SETUP?'Locked':'Not locked'}</p><label>#3 opponent <select id="po3">${opts([4,5,6],PO_SETUP?.opp3||6)}</select></label> <label>#1 semifinal path <select id="po1"><option value="A">QF A</option><option value="B">QF B</option></select></label> <label>#7 opponent <select id="po7">${opts([8,9,10],PO_SETUP?.opp7||10)}</select></label> <button id="poLock" ${!PO_LOCAL&&through!==14?'disabled':''}>${PO_SETUP?'Update selections':'Lock seeds & selections'}</button><p id="poMsg"></p>`;
+ const a=el.querySelector('#po3'),b=el.querySelector('#po1');b.value=PO_SETUP?.pod||'B';const labels=()=>{b.options[0].textContent='QF A: '+rows[2].owner+' / '+rows[+a.value-1].owner;b.options[1].textContent='QF B: '+[4,5,6].filter(n=>n!==+a.value).map(n=>rows[n-1].owner).join(' / ')};a.onchange=labels;labels();
+ el.querySelector('#poLock').onclick=async()=>{try{if(!PO_LOCAL){await lsRefreshAuth();if(!lsIsCommissioner()||through!==14)throw Error('Commissioner and completed Week 14 required');}if(PO_SETUP&&!confirm('Change official selections? Existing scores will be recalculated.'))return;const setup={rows:PO_SETUP?.rows||rows,opp3:+a.value,pod:b.value,opp7:+el.querySelector('#po7').value};if(PO_LOCAL)localStorage.setItem(PO_KEY,JSON.stringify(setup));else{const {error}=await lsGetDb().from('playoff_setup').upsert({season:2026,setup});if(error)throw error;}PO_SETUP=setup;renderCurrentPlayoffs();}catch(e){el.querySelector('#poMsg').textContent=e.message;}};
+ if(PO_LOCAL){const reset=document.createElement('button');reset.textContent='Reset local playoff setup';reset.onclick=()=>{localStorage.removeItem(PO_KEY);PO_SETUP=null;renderCurrentPlayoffs()};el.append(reset);}
+}
+function renderCurrentPlayoffs(){
+ const through=lsLastCompletedWeek(), locked=PO_SETUP, rows=locked?.rows||lsRank(through), bySeed=n=>Number.isInteger(n)?rows[n-1]:null;
+ const rating=r=>r.gp?r.pts/r.gp+2*r.w:0;
+ const signed=(a,b)=>{const d=rating(a)-rating(b);return Math.sign(d)*Math.round(Math.abs(d)*2)/2;};
+ const bonus=(a,b)=>Math.max(0,signed(bySeed(a),bySeed(b)));
+ const bracket=poBracket(locked,rows,(w,n)=>lsScore(w,bySeed(n).owner), (a,b)=>Math.max(0,signed(bySeed(a),bySeed(b))));
+ const required=['Quarterfinal A','Quarterfinal B','Semifinal A','Semifinal B','Super Bowl','Third place','Consolation A','Consolation B','Consolation','Consolation Final','Toilet Bowl · Leg 2'];
+ const allScores=[15,16,17].flatMap(w=>rows.map(r=>lsScore(w,r.owner)));
+ const consoScores=bracket.games['Consolation Final'].map(n=>bySeed(n)?lsScore(17,bySeed(n).owner):null);
+ const ready=!!locked&&rows.length===10&&allScores.every(Number.isFinite)&&required.every(k=>Number.isInteger(bracket.results[k]))&&new Set(consoScores).size===3;
+ const signature=ready?JSON.stringify([locked.rows,locked.opp3,locked.pod,locked.opp7,allScores]):null;
+ const completed=ready&&locked.finalizedSignature===signature;
+ const awarded=['Quarterfinal A','Quarterfinal B','Semifinal A','Semifinal B','Consolation A','Consolation B','Consolation'].reduce((sum,k)=>{const ns=bracket.games[k];return sum+(ns.every(Number.isInteger)?Math.abs(signed(bySeed(ns[0]),bySeed(ns[1]))):0)},0);
+ const matrix=document.getElementById('playoffHfaMatrix');
+ matrix.classList.toggle('hidden',!through);
+ matrix.innerHTML=through?`<div class="playoff-eyebrow">Opponent Selection</div><h3>${locked?"Official":"Projected"} HFA Matrix</h3><p>Through Week ${through} · Row owner vs. column opponent. Positive = points awarded to row owner; negative = points awarded to opponent. Rounded to nearest 0.5. Applies only to HFA-eligible matchups.</p><div style="overflow-x:auto"><table style="border-collapse:separate;border-spacing:3px;width:100%;min-width:760px;font-size:13px;text-align:center;font-variant-numeric:tabular-nums"><thead><tr><th scope="col">Owner</th>${rows.map((r,i)=>`<th scope="col" style="padding:8px 4px;color:#ffffff!important">#${i+1} ${lsEsc(r.owner)}</th>`).join('')}</tr></thead><tbody>${rows.map((r,i)=>`<tr><th scope="row" style="text-align:left;white-space:nowrap;padding:8px;background:#292f36!important;color:#ffffff!important;font-weight:700">#${i+1} ${lsEsc(r.owner)}</th>${rows.map((o,j)=>{const d=signed(r,o);return `<td style="padding:9px 5px;border-radius:4px;font-weight:700;background:${i===j?'#26313b':d>0?'#174c36':d<0?'#642b35':'#34414d'};color:${i===j?'#aab7c2':d>0?'#b9f6d2':d<0?'#ffd0d4':'#ffffff'}">${i===j?'—':(d>0?'+':'')+d.toFixed(1)}</td>`}).join('')}</tr>`).join('')}</tbody></table></div>`:'';
+ const card=(label,seeds,w,hfa=false)=>`<div class="playoff-game"><div class="playoff-game-title">${label}</div>${seeds.map(n=>{const r=bySeed(n);if(!r)return `<div class="playoff-team" style="display:block;white-space:normal;overflow-wrap:normal;color:#dce5ed;font-size:12px;font-weight:600">${lsEsc(typeof n==='string'?n:'TBD')}</div>`;const raw=locked?lsScore(w,r.owner):null,h=hfa&&seeds.every(x=>Number.isInteger(x))?bonus(n,seeds.find(x=>x!==n)):0; const result=locked?bracket.results[label]:null; const total=label.includes("Leg 2")&&raw!==null&&lsScore(16,r.owner)!==null?raw+lsScore(16,r.owner):raw;return `<div class="playoff-team ${result===n?'winner':''}" style="${result===n?'background:#343329;color:#f3d58b':''}"><div class="playoff-seed">#${n}</div><div class="playoff-owner">${lsEsc(r.owner)}</div><div class="playoff-score">${total===null?'—':(total+h).toFixed(2)}${h?`<small style="font-size:12px;color:#f3d58b;font-weight:700">+${h.toFixed(1)} HFA</small>`:''}</div></div>`}).join('')}</div>`;
+ const col=(label,html)=>`<div class="playoff-round"><div class="playoff-round-title">${label}</div>${html}</div>`;
+ document.getElementById('playoffEraBanner').className='playoff-era-banner modern';
+ document.getElementById('playoffEraBanner').innerHTML=`<div class="playoff-era-title">2026 · ${completed?"Completed":locked?"Official":"Projected"} postseason</div><div class="playoff-era-copy">Through Week ${through} · ${locked?"Selections locked · HFA frozen":"Default opponent selections · HFA based on current standings"}</div>`;
+ document.getElementById('playoffSummary').innerHTML=completed?[
+ ['Champion','🏆 '+lsEsc(bySeed(bracket.results['Super Bowl']).owner),lsScore(17,bySeed(bracket.results['Super Bowl']).owner).toFixed(2),'champion'],
+ ['Runner-up',lsEsc(bySeed(bracket.losers['Super Bowl']).owner),lsScore(17,bySeed(bracket.losers['Super Bowl']).owner).toFixed(2),''],
+ ['3rd Place',lsEsc(bySeed(bracket.results['Third place']).owner),'Final podium position',''],
+ ['Format','2019–Present','Format III · Modern Six-Team + HFA',''],
+ ['HFA Awarded',awarded.toFixed(1)+' pts','Across recorded postseason entries','']
+ ].map(([l,v,d,c])=>`<div class="playoff-summary-card ${c}"><div class="label">${l}</div><div class="value">${v}</div><div class="detail">${d}</div></div>`).join(''):'';
+ let hs=document.getElementById('poHighScores');if(!hs){hs=document.createElement('div');hs.id='poHighScores';hs.className='playoff-section';matrix.after(hs);}hs.classList.remove('hidden');
+ hs.innerHTML=`<div class="playoff-eyebrow">All ten owners eligible</div><h3>Postseason Weekly High Scores</h3><p>Raw points only · includes bye and idle teams · requires all ten scores.</p><div class="playoff-picture-standard">${[15,16,17].map(w=>{const scores=rows.map(r=>({owner:r.owner,raw:lsScore(w,r.owner)}));const complete=locked&&scores.length===10&&scores.every(r=>Number.isFinite(r.raw));const max=complete?Math.max(...scores.map(r=>r.raw)):null;return `<div class="playoff-picture-card"><div class="title">Week ${w}</div><div style="color:#fff;padding:8px">${complete?lsEsc(scores.filter(r=>r.raw===max).map(r=>r.owner).join(' / '))+' · '+max.toFixed(2):'Pending'}</div></div>`}).join('')}</div>`;
+
+ document.getElementById('playoffPicture').innerHTML=through?`<div class="playoff-picture-standard">${rows.slice(0,6).map(r=>`<div class="playoff-picture-card ${r.isBye?'bye':''}"><div class="title">#${r.rank} · ${r.isBye?'Bye':r.isWC?'Wildcard':'Qualifier'}</div><div class="playoff-picture-team"><span class="owner">${lsEsc(r.owner)}</span><span class="role" style="margin-left:12px;font-size:11px">HFA rating ${rating(r).toFixed(2)}</span></div></div>`).join('')}</div>`:'No completed regular-season weeks yet.';
+ const note=document.getElementById('playoffDataNote');note.classList.remove('hidden');note.textContent=locked?'Official seeds and selections locked. Tied games remain unresolved pending commissioner correction or a confirmed tie rule.':'Projected bracket · default opponent selections.';
+ note.insertAdjacentHTML('afterend', '');
+ poRenderSetup(rows,through);
+ if(PO_LOCAL&&locked){const el=document.getElementById('poSetup');const btn=document.createElement('button');btn.textContent=completed?'Reopen finalized season':'Finalize Season';btn.disabled=!ready;btn.style.marginTop='12px';btn.onclick=()=>{if(!confirm(completed?'Reopen this test season?':'Finalize this local test season?'))return;PO_SETUP={...PO_SETUP,finalizedSignature:completed?null:signature};localStorage.setItem(PO_KEY,JSON.stringify(PO_SETUP));renderCurrentPlayoffs();};el.append(btn);const msg=document.createElement('p');msg.style.color='#dce5ed';msg.textContent=completed?'Season finalized locally.':ready?'All scores and placements resolved. Ready to finalize.':'Finalization requires all 30 scores and resolved placements.';el.append(msg);}
+
+ const c=(label,w,h=false)=>card(label,bracket.games[label],w,h);
+ document.getElementById('playoffChampionshipBracket').innerHTML=through?col('Week 15',playoffByeCard(1,bySeed(1).owner,locked?lsScore(15,bySeed(1).owner):null)+playoffByeCard(2,bySeed(2).owner,locked?lsScore(15,bySeed(2).owner):null)+c('Quarterfinal A',15,true)+c('Quarterfinal B',15,true))+col('Week 16',c('Semifinal A',16,true)+c('Semifinal B',16,true))+col('Week 17',c('Super Bowl',17)):'';
+ document.getElementById('playoffPlacement').className='playoff-placement-timeline';
+ document.getElementById('playoffPlacement').innerHTML=through?col('Week 15',c('Consolation A',15,true)+c('Consolation B',15,true))+col('Week 16',c('Consolation',16,true)+c('Toilet Bowl · Leg 1',16)+card('Idle · QF losers',[bracket.losers['Quarterfinal A']||'Loser of QF A',bracket.losers['Quarterfinal B']||'Loser of QF B'],16))+col('Week 17',c('Third place',17)+c('Consolation Final',17)+c('Lone Wolf',17)+c('Toilet Bowl · Leg 2',17)):'';
+}
+
 function renderPlayoffYearOptions(){
   const sel=document.getElementById("playoffYear");
-  sel.innerHTML=[...PLAYOFF_HISTORY_DATA.years].sort((a,b)=>b-a).map(y=>`<option value="${y}">${y}</option>`).join("");
+  sel.innerHTML=[...new Set([2026,...PLAYOFF_HISTORY_DATA.years])].sort((a,b)=>b-a).map(y=>`<option value="${y}">${y}</option>`).join("");
   sel.value=playoffSelectedYear;
 }
 function renderPlayoffSeason(){
   renderPlayoffYearOptions();
+  if(+playoffSelectedYear===2026){renderCurrentPlayoffs();return;}
+  document.getElementById('playoffHfaMatrix').classList.add('hidden');document.getElementById('poHighScores')?.classList.add('hidden');if(document.getElementById('poSetup'))document.getElementById('poSetup').hidden=true;
   const year=+playoffSelectedYear,s=playoffSummaryFor(year),entries=playoffSeasonEntries(year),format=s.format;
   document.getElementById("playoffEraBanner").className=`playoff-era-banner ${format.accent}`;
   document.getElementById("playoffEraBanner").innerHTML=`<div class="playoff-era-title">${format.label}</div><div class="playoff-era-copy">${format.description}</div>`;
@@ -10340,7 +10419,7 @@ function renderPlayoffShrine(){
   }));
 }
 
-async function openPlayoffHub(){const state=document.getElementById("playoffLoadState");try{state.textContent="Loading playoff history…";await ensurePlayoffHistoryLoaded();state.classList.add("hidden");document.getElementById("playoffContent").classList.remove("hidden");playoffSetView(playoffActiveView)}catch(error){state.textContent=`Unable to load playoff history: ${error.message}`}}
+async function openPlayoffHub(){const state=document.getElementById("playoffLoadState");try{state.textContent="Loading playoff history…";await ensurePlayoffHistoryLoaded();if(+playoffSelectedYear===2026){await lsWaitForSupabase();await lsLoadSharedScores();await poLoad();await lsRefreshAuth();}state.classList.add("hidden");document.getElementById("playoffContent").classList.remove("hidden");playoffSetView(playoffActiveView)}catch(error){state.classList.remove("hidden");state.style.color="#f4d6d6";state.textContent=`Unable to load playoff history: ${error.message}`}}
 
 
 
@@ -13013,7 +13092,7 @@ document.getElementById("playoffBracketTab").addEventListener("click",()=>playof
 document.getElementById("playoffRecordsTab").addEventListener("click",()=>playoffSetView("RECORDS"));
 document.getElementById("playoffRecordsYear").addEventListener("change",e=>{playoffRecordsYear=e.target.value==="CAREER"?"CAREER":+e.target.value;renderPlayoffRecords()});
 document.getElementById("playoffShrineTab").addEventListener("click",()=>playoffSetView("SHRINE"));
-document.getElementById("playoffFormatInfo").addEventListener("click",()=>{const s=playoffSummaryFor(playoffSelectedYear);alert(`${s.format.label} (${s.format.years})\n\n${s.format.description}`)});
+document.getElementById("playoffFormatInfo").addEventListener("click",()=>{const s=playoffSummaryFor(playoffSelectedYear===2026?2025:playoffSelectedYear);alert(`${s.format.label} (${s.format.years})\n\n${s.format.description}`)});
 
 document.getElementById("draftYear").addEventListener("change",e=>{
   draftSelectedYear=+e.target.value;
@@ -13629,6 +13708,8 @@ if(document.readyState==="loading"){
 // =========================================================
 // v5.13.7 TEST — Supabase readiness-gated shared singleton
 // =========================================================
+const PO_LOCAL=['localhost','127.0.0.1',''].includes(location.hostname);
+const PO_KEY='bb-playoff-2026-test';
 const LS_KEY="bigBoardLiveStandings2026_TEST_v1";
 const LS_OWNERS=["Ben","Dan","Bob","Adrian","Cory","Habble","RJ","Zac","Sam","Mac"];
 function lsEsc(value){
@@ -13717,20 +13798,24 @@ async function lsLoadSharedScores(){
  if(error)throw error;
  LS_STATE.scores={};
  (data||[]).forEach(r=>{const w=+r.week;LS_STATE.scores[w]=LS_STATE.scores[w]||{};LS_STATE.scores[w][r.owner]=+r.score;});
+ if(PO_LOCAL){const test=JSON.parse(localStorage.getItem(PO_KEY+"-scores")||"{}");for(let w=15;w<=17;w++)LS_STATE.scores[w]=test[w]||{};}
 }
 async function lsWriteWeek(w){
+ if(PO_LOCAL&&w>14){const vals={};document.querySelectorAll("#lsScoreGrid [data-ls-owner]").forEach(i=>{if(i.value.trim()!==""&&Number.isFinite(+i.value)&&+i.value>=0)vals[i.dataset.lsOwner]=+i.value;});if(Object.keys(vals).length!==10)throw Error("Enter all ten scores");const test=JSON.parse(localStorage.getItem(PO_KEY+"-scores")||"{}");test[w]=vals;localStorage.setItem(PO_KEY+"-scores",JSON.stringify(test));LS_STATE.scores[w]=vals;return;}
  const db=lsGetDb();
  if(!db)throw new Error("Supabase client unavailable.");
  await lsRefreshAuth();
  if(!lsIsCommissioner())throw new Error("Commissioner sign-in required to edit official scores.");
  const rows=[];
  document.querySelectorAll("#lsScoreGrid [data-ls-owner]").forEach(inp=>{const v=inp.value.trim();if(v!=="")rows.push({season:2026,week:w,owner:inp.dataset.lsOwner,score:+v,updated_at:new Date().toISOString()});});
+ if(w>14&&(rows.length!==10||rows.some(r=>!Number.isFinite(r.score)||r.score<0)))throw new Error("Enter all ten valid postseason scores before saving.");
  const del=await db.from("weekly_scores").delete().eq("season",2026).eq("week",w);
  if(del.error)throw del.error;
  if(rows.length){const ins=await db.from("weekly_scores").insert(rows);if(ins.error)throw ins.error;}
  await lsLoadSharedScores();
 }
 async function lsDeleteWeek(w){
+ if(PO_LOCAL&&w>14){const test=JSON.parse(localStorage.getItem(PO_KEY+"-scores")||"{}");delete test[w];localStorage.setItem(PO_KEY+"-scores",JSON.stringify(test));LS_STATE.scores[w]={};return;}
  const db=lsGetDb();
  if(!db)throw new Error("Supabase client unavailable.");
  await lsRefreshAuth();
@@ -13821,19 +13906,19 @@ function lsRenderTable(){
  document.getElementById("lsSummary").innerHTML=[["Through Week",through||"—"],["Games Final",`${gamesDone} / 70`],["Points Leader",through?leader.owner:"—"],["High Score Leader",through?([...rows].sort((a,b)=>b.hs-a.hs||b.pts-a.pts)[0].owner):"—"]].map(([l,v])=>`<div><div class="label">${l}</div><div class="value">${v}</div></div>`).join("");
 }
 function lsRenderEntry(){
- const w=+LS_STATE.week,weeks=lsFinalWeeks(),games=weeks[w]||[];
+ const w=+LS_STATE.week,weeks=lsFinalWeeks(),games=w>14?LS_OWNERS.filter((_,i)=>i%2===0).map((a,i)=>({a,b:LS_OWNERS[i*2+1]})):weeks[w]||[];
  document.getElementById("lsWeek").value=String(w);
  document.getElementById("lsScoreGrid").innerHTML=games.map(g=>`<div class="ls-matchup-row">
    <div class="ls-matchup-name">${lsEsc(g.a)}</div>
    <input class="ls-matchup-score" aria-label="${lsEsc(g.a)} score" data-ls-owner="${lsEsc(g.a)}" inputmode="decimal" type="number" step="0.01" min="0" value="${lsScore(w,g.a)??""}" placeholder="Score" ${lsIsCommissioner()?"":"readonly"}>
-   <div class="ls-vs">vs</div>
+   <div class="ls-vs">${w>14?"·":"vs"}</div>
    <div class="ls-matchup-name">${lsEsc(g.b)}</div>
    <input class="ls-matchup-score" aria-label="${lsEsc(g.b)} score" data-ls-owner="${lsEsc(g.b)}" inputmode="decimal" type="number" step="0.01" min="0" value="${lsScore(w,g.b)??""}" placeholder="Score" ${lsIsCommissioner()?"":"readonly"}>
  </div>`).join("");
- document.getElementById("lsPrev").disabled=w<=1;document.getElementById("lsNext").disabled=w>=14;
+ document.getElementById("lsPrev").disabled=w<=1;document.getElementById("lsNext").disabled=w>=17;
 }
 function renderLiveStandings(){
- const sel=document.getElementById("lsWeek");if(!sel)return;if(!sel.options.length)sel.innerHTML=Array.from({length:14},(_,i)=>`<option value="${i+1}">Week ${i+1}</option>`).join("");
+ const sel=document.getElementById("lsWeek");if(!sel)return;if(!sel.options.length)sel.innerHTML=Array.from({length:17},(_,i)=>`<option value="${i+1}">Week ${i+1}</option>`).join("");
  // Render score entry first so commissioner inputs remain usable even if a future standings calculation has an issue.
  lsRenderEntry();
  try{
@@ -13847,8 +13932,8 @@ function lsBind(){
  const sel=document.getElementById("lsWeek");if(!sel||sel.dataset.bound)return;sel.dataset.bound="1";
  sel.addEventListener("change",()=>{LS_STATE.week=+sel.value;lsSaveState();lsRenderEntry()});
  document.getElementById("lsPrev").addEventListener("click",()=>{LS_STATE.week=Math.max(1,+LS_STATE.week-1);lsSaveState();lsRenderEntry()});
- document.getElementById("lsNext").addEventListener("click",()=>{LS_STATE.week=Math.min(14,+LS_STATE.week+1);lsSaveState();lsRenderEntry()});
- document.getElementById("lsSave").addEventListener("click",async()=>{const w=+LS_STATE.week,msg=document.getElementById("lsSaveState");msg.textContent="Saving official scores…";try{await lsWriteWeek(w);renderLiveStandings();msg.textContent=`Week ${w} saved to Supabase. Standings are now shared.`;}catch(err){console.error(err);msg.textContent=err.message||"Unable to save scores.";alert(msg.textContent);}});
+ document.getElementById("lsNext").addEventListener("click",()=>{LS_STATE.week=Math.min(17,+LS_STATE.week+1);lsSaveState();lsRenderEntry()});
+ document.getElementById("lsSave").addEventListener("click",async()=>{const w=+LS_STATE.week,msg=document.getElementById("lsSaveState");msg.textContent="Saving official scores…";try{await lsWriteWeek(w);renderLiveStandings();msg.textContent=PO_LOCAL&&w>14?`Week ${w} saved locally for testing.`:`Week ${w} saved to Supabase. Standings are now shared.`;}catch(err){console.error(err);msg.textContent=err.message||"Unable to save scores.";alert(msg.textContent);}});
  document.getElementById("lsClearWeek").addEventListener("click",async()=>{const w=+LS_STATE.week;if(!confirm(`Clear all official Week ${w} scores?`))return;const msg=document.getElementById("lsSaveState");msg.textContent="Clearing official scores…";try{await lsDeleteWeek(w);renderLiveStandings();msg.textContent=`Week ${w} cleared from Supabase.`;}catch(err){console.error(err);msg.textContent=err.message||"Unable to clear scores.";alert(msg.textContent);}});
  document.getElementById("lsLogin")?.addEventListener("click",lsLogin);
  document.getElementById("lsLoginPassword")?.addEventListener("keydown",e=>{if(e.key==="Enter")lsLogin();});
