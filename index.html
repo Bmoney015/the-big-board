@@ -5375,7 +5375,7 @@ body.dnl-presentation #prizeVault.dnl-active-view{
 <button id="weeklyClearOwner" type="button">Clear filter</button>
 </div>
 <div class="weekly-load-state" id="weeklyLoadState">Weekly history loads only when this module is opened.</div>
-<div class="hidden" id="weeklyContent">
+<div class="hidden" id="weeklyContent"><p id="weeklyLiveStatus" style="font-size:12px;color:#a9bdcb"></p>
 <div id="weeklyOverviewPanel">
 <div class="weekly-section"><div class="weekly-section-head"><div><div class="weekly-eyebrow">Flagship View</div><h3>Alt Standings</h3><p>Each weekly score is compared against all nine opponents. Expected wins convert that all-play record back to a normal season scale.</p></div></div><div class="weekly-summary-grid" id="weeklySummaryCards"></div><div class="weekly-table-wrap" id="weeklyAltTable"></div></div>
 <div class="weekly-section"><div class="weekly-section-head"><div><div class="weekly-eyebrow">Schedule Context</div><h3>Luck &amp; Schedule</h3><p>Actual wins versus expected wins, plus average opponent scoring.</p></div></div><div class="weekly-table-wrap" id="weeklyLuckTable"></div></div>
@@ -9210,7 +9210,7 @@ function renderWeeklyH2HControls(){
   const ownerOptions=`<option value="ALL">All</option>${owners.map(o=>`<option value="${o}">${displayName(o)}</option>`).join("")}`;
   const a=document.getElementById("weeklyH2HOwnerA"),b=document.getElementById("weeklyH2HOwnerB"),y=document.getElementById("weeklyH2HYear");
   a.innerHTML=ownerOptions;b.innerHTML=ownerOptions;
-  if(!y.options.length)y.innerHTML=`<option value="ALL">All Loaded Seasons</option>${[...WEEKLY_HISTORY_DATA.years].sort((x,z)=>z-x).map(year=>`<option value="${year}">${year}</option>`).join("")}`;
+  y.innerHTML=`<option value="ALL">All Loaded Seasons</option>${[...WEEKLY_HISTORY_DATA.years].sort((x,z)=>z-x).map(year=>`<option value="${year}">${year}</option>`).join("")}`;
   a.value=weeklyH2HOwnerA;b.value=weeklyH2HOwnerB;y.value=weeklyH2HYear;
   renderWeeklyH2HScope();
 }
@@ -9656,7 +9656,8 @@ function renderWeeklyFeats(){
 }
 function renderWeeklyAnalytics(){
   const rows=weeklyRowsForScope(),years=[...WEEKLY_HISTORY_DATA.years].sort((a,b)=>b-a),sel=document.getElementById("weeklyYear");
-  if(!sel.options.length)sel.innerHTML=years.map(y=>`<option value="${y}">${y}</option>`).join("");
+  sel.innerHTML=years.map(y=>`<option value="${y}">${y}${+y===2026?" (Live)":""}</option>`).join("");
+  document.getElementById("weeklyLiveStatus").textContent=weeklyLiveStatus;
   sel.value=weeklySelectedYear;sel.disabled=weeklyScope==="CAREER";
   document.getElementById("weeklyScope").value=weeklyScope;
   document.getElementById("weeklyLoadState").classList.add("hidden");
@@ -9666,7 +9667,45 @@ function renderWeeklyAnalytics(){
   else filter.classList.add("hidden");
   renderWeeklySummaryCards(rows);renderWeeklyAltTable();renderWeeklyLuckTable();renderWeeklyDistributionTable();bindWeeklyOwnerLinks();weeklySetActiveView(weeklyActiveView);
 }
-async function openWeeklyAnalytics(){await ensureWeeklyHistoryLoaded();renderWeeklyAnalytics();}
+// Live regular-season adapter; historical JSON remains immutable.
+function weeklyBuildLiveData(scores, schedule, owners){
+  const records=[]; let completed=0;
+  for(let week=1;week<=14;week++){
+    const sc=scores[week]||{};
+    if(!owners.every(o=>sc[o]!=null&&sc[o]!==""&&Number.isFinite(Number(sc[o]))&&Number(sc[o])>=0))break;
+    const values=owners.map(o=>Number(sc[o])).sort((a,b)=>a-b), median=(values[4]+values[5])/2;
+    for(const g of schedule[week])for(const [o,opp] of [[g.a,g.b],[g.b,g.a]]){
+      const pf=Number(sc[o]),pa=Number(sc[opp]);
+      const lower=values.filter(v=>v<pf).length, equal=values.filter(v=>v===pf).length;
+      const aw=lower+(equal-1)/2;
+      records.push({year:2026,week,owner:weeklyH2HOwnerKey(o),teamName:o,opponent:weeklyH2HOwnerKey(opp),opponentTeamName:opp,result:pf>pa?"Win":pf<pa?"Loss":"Tie",pointsFor:pf,pointsAgainst:pa,allPlayWins:aw,allPlayLosses:9-aw,weeklyRank:10-aw,weeklyMedian:median,aboveMedian:pf>median,weeklyHigh:pf===values[9]});
+    }
+    completed=week;
+  }
+  const seasonSummaries=completed?owners.map(o=>{
+    const owner=weeklyH2HOwnerKey(o),rs=records.filter(r=>r.owner===owner),sum=k=>rs.reduce((a,r)=>a+r[k],0),count=f=>rs.filter(f).length;
+    const actualWinsRaw=count(r=>r.result==="Win"),actualLossesRaw=count(r=>r.result==="Loss"),actualTies=count(r=>r.result==="Tie"),actualWins=actualWinsRaw+actualTies/2,actualLosses=actualLossesRaw+actualTies/2,allPlayWins=sum("allPlayWins"),allPlayLosses=sum("allPlayLosses"),expectedWins=allPlayWins/9;
+    return {year:2026,owner,weeks:completed,actualWins,actualLosses,actualWinsRaw,actualLossesRaw,actualTies,allPlayWins,allPlayLosses,allPlayPct:allPlayWins/(9*completed),expectedWins,luckDelta:actualWins-expectedWins,pointsFor:sum("pointsFor"),pointsAgainst:sum("pointsAgainst"),avgOpponentScore:sum("pointsAgainst")/completed,avgWeeklyRank:sum("weeklyRank")/completed,weeklyHighs:count(r=>r.weeklyHigh),top3Weeks:count(r=>r.weeklyRank<=3),bottom3Weeks:count(r=>r.weeklyRank>=8)};
+  }):[];
+  return {records,seasonSummaries,completed};
+}
+let weeklyLiveStatus="";
+function weeklyMergeLive(){
+  const live=weeklyBuildLiveData(LS_STATE.scores,lsFinalWeeks(),LS_OWNERS),d=WEEKLY_HISTORY_DATA;
+  d.records=[...d.records.filter(r=>+r.year!==2026),...live.records];
+  d.seasonSummaries=[...d.seasonSummaries.filter(r=>+r.year!==2026),...live.seasonSummaries];
+  d.years=d.years.filter(y=>+y!==2026);delete d.yearMetadata[2026];
+  if(live.completed){d.years.push(2026);d.yearMetadata[2026]={regularSeasonWeeks:live.completed,ownerWeekRecords:live.records.length,tiedMatchups:live.records.filter(r=>r.result==="Tie").length/2};}
+  weeklyLiveStatus=live.completed?`2026 live · through Week ${live.completed} · complete saved weeks only`:"2026 live · no complete saved weeks yet";
+  return live.completed;
+}
+async function openWeeklyAnalytics(){
+  const state=document.getElementById("weeklyLoadState"),first=!document.getElementById("weeklyYear").options.length;
+  try{await ensureWeeklyHistoryLoaded();}catch(error){state.classList.remove("hidden");state.textContent=`Unable to load weekly history: ${error.message}`;return;}
+  try{await lsWaitForSupabase();await lsLoadSharedScores();const completed=weeklyMergeLive();if(first&&completed)weeklySelectedYear=2026;if(!WEEKLY_HISTORY_DATA.years.includes(weeklySelectedYear))weeklySelectedYear=Math.max(...WEEKLY_HISTORY_DATA.years);}
+  catch(error){weeklyLiveStatus=`Live scores unavailable; showing loaded data only (${error.message||error})`;}
+  renderWeeklyAnalytics();
+}
 
 
 let survivorActiveView="OFFICIAL",survivorSelectedYear=null,survivorSort={key:"officialTitles",direction:"desc"},survivorAnimationTimer=null,survivorAnimationStep=null;
@@ -9772,7 +9811,7 @@ function survivorSetView(view){
 }
 function renderSurvivorYearOptions(){
   const select=document.getElementById("survivorYear");
-  const years=[...(WEEKLY_HISTORY_DATA.years||[]).map(Number),2026].filter(y=>survivorActiveView==="OFFICIAL"?y>=2023:y<2023).sort((a,b)=>b-a);
+  const years=[...new Set([...(WEEKLY_HISTORY_DATA.years||[]).map(Number),2026])].filter(y=>survivorActiveView==="OFFICIAL"?y>=2023:y<2023).sort((a,b)=>b-a);
   if(!years.includes(+survivorSelectedYear))survivorSelectedYear=years[0];
   select.innerHTML=years.map(y=>`<option value="${y}">${y}</option>`).join("");
   select.value=survivorSelectedYear;
