@@ -10042,13 +10042,6 @@ function playoffSetView(view){
 }
 
 
-let PO_SETUP=null;
-
-async function poLoad(){
- if(PO_LOCAL){try{PO_SETUP=JSON.parse(localStorage.getItem(PO_KEY)||'null')}catch{PO_SETUP=null}return;}
- const {data,error}=await lsGetDb().from('playoff_setup').select('setup').eq('season',2026).maybeSingle();
- if(error)throw error; PO_SETUP=data?.setup||null;
-}
 function poBracket(setup,rows,score,bonus){
  const games={},results={},losers={};
  const game=(name,seeds,w,h=false,two=false)=>{games[name]=seeds;if(!setup||!seeds.every(Number.isInteger))return;const vals=seeds.map(n=>{const v=score(w,n);if(v===null||!Number.isFinite(v))return null;const prev=two?score(16,n):0;if(prev===null)return null;return Math.round((v+prev+(h?bonus(n,seeds.find(x=>x!==n)):0))*100)/100});if(vals.some(v=>v===null))return;const max=Math.max(...vals);if(vals.filter(v=>v===max).length!==1)return;results[name]=seeds[vals.indexOf(max)];if(seeds.length===2)losers[name]=seeds.find(n=>n!==results[name]);};
@@ -13749,6 +13742,14 @@ if(document.readyState==="loading"){
 // =========================================================
 const PO_LOCAL=['localhost','127.0.0.1',''].includes(location.hostname);
 const PO_KEY='bb-playoff-2026-test';
+// Shared playoff setup: used by both Playoff Hub and commissioner score entry.
+let PO_SETUP=null;
+
+async function poLoad(){
+ if(PO_LOCAL){try{PO_SETUP=JSON.parse(localStorage.getItem(PO_KEY)||'null')}catch{PO_SETUP=null}return;}
+ const {data,error}=await lsGetDb().from('playoff_setup').select('setup').eq('season',2026).maybeSingle();
+ if(error)throw error; PO_SETUP=data?.setup||null;
+}
 const LS_KEY="bigBoardLiveStandings2026_TEST_v1";
 const LS_OWNERS=["Ben","Dan","Bob","Adrian","Cory","Habble","RJ","Zac","Sam","Mac"];
 function lsEsc(value){
